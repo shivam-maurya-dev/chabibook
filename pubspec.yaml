@@ -1,0 +1,44 @@
+name: chabibook
+description: ChabiBook - offline password manager. Your passwords stay encrypted on your phone. No account, no server, no internet permission.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  cryptography: ^2.7.0
+  cryptography_flutter: ^2.3.4
+  path_provider: ^2.1.4
+  shared_preferences: ^2.3.2
+  file_picker: ^10.3.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.1
+  flutter_native_splash: ^2.4.1
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon.png
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon.png"
+  adaptive_icon_background: "#0D4754"
+  adaptive_icon_foreground: "assets/icon.png"
+  min_sdk_android: 26
+
+flutter_native_splash:
+  color: "#0D4754"
+  image: assets/icon.png
+  android_12:
+    color: "#0D4754"
+    image: assets/icon.png

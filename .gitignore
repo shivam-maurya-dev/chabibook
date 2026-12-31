@@ -1,0 +1,10 @@
+.dart_tool/
+.packages
+build/
+pubspec.lock
+*.jks
+*.keystore
+android/key.properties
+secrets.txt
+android/
+ios/

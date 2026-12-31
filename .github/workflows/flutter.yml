@@ -1,0 +1,92 @@
+name: Flutter CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate platform folders
+        run: flutter create . --project-name chabibook --org com.shivammaurya
+      - run: rm -f test/widget_test.dart
+      - run: flutter pub get
+      # Permanent release signing: every APK is signed with the same
+      # key, so a new version installs OVER the old app and the vault
+      # stays. If any secret is missing the build FAILS here rather
+      # than silently producing a debug-signed APK that would force
+      # an uninstall (and vault loss) on the phone.
+      - name: Set up release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=0
+          for v in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!v}" ]; then echo "Missing secret: $v"; missing=1; fi
+          done
+          if [ "$missing" = "1" ]; then
+            echo "Release signing secrets are required. Refusing to build a debug-signed APK."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
+          {
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyPassword=$KEY_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "storeFile=upload-keystore.jks"
+          } > android/key.properties
+          ls -lh android/app/upload-keystore.jks
+      - name: Generate app icon and splash
+        run: |
+          dart run flutter_launcher_icons
+          dart run flutter_native_splash:create
+      - name: Patch Android
+        run: python3 tool/patch_android.py
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+      - name: Run tests
+        run: flutter test
+      - name: Build APK (universal, all phones)
+        run: |
+          flutter build apk --release
+          ls -lh build/app/outputs/flutter-apk/app-release.apk
+      # ChabiBook is fully offline: the shipped APK must not hold the
+      # INTERNET permission, even if a plugin tried to add it.
+      - name: Verify no INTERNET permission in APK
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1)
+          if [ -n "$AAPT2" ]; then
+            echo "Checking APK permissions with $AAPT2"
+            "$AAPT2" dump permissions "$APK" || true
+            if "$AAPT2" dump permissions "$APK" | grep -q "android.permission.INTERNET"; then
+              echo "ERROR: APK contains INTERNET permission. ChabiBook must stay offline."
+              exit 1
+            fi
+          else
+            echo "aapt2 not found, checking merged manifest instead"
+            MERGED=$(find build/app/intermediates -path "*merged_manifest*" -name "AndroidManifest.xml" | head -1)
+            if [ -z "$MERGED" ]; then
+              echo "ERROR: merged manifest not found; cannot verify offline guarantee."
+              exit 1
+            fi
+            if grep -q 'android.permission.INTERNET' "$MERGED"; then
+              echo "ERROR: merged manifest contains INTERNET permission."
+              exit 1
+            fi
+          fi
+          echo "OK: no INTERNET permission in the release APK."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chabibook-apk
+          path: build/app/outputs/flutter-apk/app-release.apk

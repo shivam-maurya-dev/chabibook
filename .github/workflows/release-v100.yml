@@ -1,0 +1,27 @@
+name: Release v1.0.0
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/release-v100.yml'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: chabibook-apk
+          run-id: 53011240515
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: mv "$(find . -name '*.apk' | head -1)" ChabiBook-v1.0.0.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v1.0.0 ChabiBook-v1.0.0.apk --repo "$GITHUB_REPOSITORY" --title "ChabiBook v1.0.0" --latest --notes "ChabiBook: offline encrypted password manager. Master password with Argon2id, recovery key, biometric unlock, autofill service, password generator, health warnings, TOTP codes, encrypted backup. No internet permission: your data never leaves your phone. Version 1.0.0."

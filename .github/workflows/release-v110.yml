@@ -1,0 +1,27 @@
+name: Release v1.1.0
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/release-v110.yml'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: chabibook-apk
+          run-id: 53083632525
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: mv "$(find . -name '*.apk' | head -1)" ChabiBook-v1.1.0.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v1.1.0 ChabiBook-v1.1.0.apk --repo "$GITHUB_REPOSITORY" --title "ChabiBook v1.1.0" --latest --notes "KharchaBook-style UI: sidebar, liquid-glass tab bar, animated toast, swipe actions, speed-dial add, profile name/photo with crop, themes and fonts, animated lock screen. Hidden-text fixes on small screens and large fonts. New gold shield and key icon. Security core unchanged, still no internet permission. Version 1.1.0+2."

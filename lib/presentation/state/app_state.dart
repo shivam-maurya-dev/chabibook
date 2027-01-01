@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/vault_crypto.dart';
 import '../../data/native_bridge.dart';
+import '../../data/profile_service.dart';
 import '../../data/vault_item.dart';
 import '../../data/vault_store.dart';
 
@@ -16,6 +17,10 @@ class AppState extends ChangeNotifier {
   bool loading = true;
   bool vaultExists = false;
   ThemeMode themeMode = ThemeMode.system;
+  String colorThemeId = 'teal';
+  String fontId = 'default';
+  String profileName = '';
+  String? profilePhotoPath;
   int autoLockMinutes = 1;
   bool biometricEnabled = false;
   Timer? _lockTimer;
@@ -24,10 +29,8 @@ class AppState extends ChangeNotifier {
   bool get unlocked => _vaultKey != null;
   Uint8List? get vaultKey => _vaultKey;
 
-  List<VaultItem> get activeItems =>
-      items.where((i) => !i.isDeleted).toList();
-  List<VaultItem> get trashedItems =>
-      items.where((i) => i.isDeleted).toList();
+  List<VaultItem> get activeItems => items.where((i) => !i.isDeleted).toList();
+  List<VaultItem> get trashedItems => items.where((i) => i.isDeleted).toList();
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
@@ -37,6 +40,10 @@ class AppState extends ChangeNotifier {
       _ => ThemeMode.system,
     };
     autoLockMinutes = prefs.getInt('auto_lock_minutes') ?? 1;
+    colorThemeId = prefs.getString('color_theme') ?? 'teal';
+    fontId = prefs.getString('font') ?? 'default';
+    profileName = await ProfileService.name();
+    profilePhotoPath = await ProfileService.photoPath();
     biometricEnabled = (await NativeBridge.loadBiometricBlob()) != null;
     vaultExists = await VaultStore.vaultExists();
     if (vaultExists) {
@@ -188,6 +195,37 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setColorTheme(String id) async {
+    colorThemeId = id;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('color_theme', id);
+    notifyListeners();
+  }
+
+  Future<void> setFont(String id) async {
+    fontId = id;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('font', id);
+    notifyListeners();
+  }
+
+  Future<void> setProfileName(String name) async {
+    profileName = name.trim();
+    await ProfileService.setName(profileName);
+    notifyListeners();
+  }
+
+  Future<void> setProfilePhoto(Uint8List pngBytes) async {
+    profilePhotoPath = await ProfileService.savePhoto(pngBytes);
+    notifyListeners();
+  }
+
+  Future<void> removeProfilePhoto() async {
+    await ProfileService.removePhoto();
+    profilePhotoPath = null;
+    notifyListeners();
+  }
+
   Future<void> setAutoLockMinutes(int minutes) async {
     autoLockMinutes = minutes;
     final prefs = await SharedPreferences.getInstance();
@@ -207,7 +245,8 @@ class AppState extends ChangeNotifier {
 
   // Health: weak / reused / old, all local.
   List<VaultItem> get weakItems => activeItems
-      .where((i) => i.password.isNotEmpty && passwordStrengthScore(i.password) <= 1)
+      .where((i) =>
+          i.password.isNotEmpty && passwordStrengthScore(i.password) <= 1)
       .toList();
 
   List<VaultItem> get reusedItems {

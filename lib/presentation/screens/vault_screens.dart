@@ -8,6 +8,11 @@ import '../../core/vault_crypto.dart';
 import '../../data/native_bridge.dart';
 import '../../data/vault_item.dart';
 import '../state/app_state.dart';
+import '../widgets/app_toast.dart';
+import '../widgets/common.dart';
+import '../widgets/liquid_glass_tab_bar.dart';
+import '../widgets/profile_avatar.dart';
+import '../widgets/swipe_actions.dart';
 import 'auth_screens.dart';
 
 IconData iconForType(ItemType type) => switch (type) {
@@ -18,19 +23,45 @@ IconData iconForType(ItemType type) => switch (type) {
       ItemType.bank => Icons.account_balance,
     };
 
-Future<void> copyWithToast(BuildContext context, String label, String value) async {
+Future<void> copyWithToast(
+    BuildContext context, String label, String value) async {
   await NativeBridge.copySensitive(value);
   if (context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('$label copied. It will clear itself soon.')),
-    );
+    AppToast.success(context, '$label copied. It will clear itself soon.');
   }
 }
 
+Future<bool> _confirmDialog(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required String confirmLabel,
+}) async {
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title, softWrap: true),
+      content: SingleChildScrollView(child: Text(body, softWrap: true)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Cancel', softWrap: true),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: Text(confirmLabel, softWrap: true),
+        ),
+      ],
+    ),
+  );
+  return result ?? false;
+}
+
 class VaultHomeScreen extends StatefulWidget {
-  const VaultHomeScreen({super.key, required this.state});
+  const VaultHomeScreen({super.key, required this.state, this.onMenu});
 
   final AppState state;
+  final VoidCallback? onMenu;
 
   @override
   State<VaultHomeScreen> createState() => _VaultHomeScreenState();
@@ -60,34 +91,95 @@ class _VaultHomeScreenState extends State<VaultHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final state = widget.state;
+    final scheme = Theme.of(context).colorScheme;
+    final name = state.profileName.trim();
     final categories = {
       ...defaultCategories,
-      ...widget.state.activeItems.map((i) => i.category),
+      ...state.activeItems.map((i) => i.category),
     }.toList()
       ..sort();
+    final items = _filtered;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('ChabiBook'),
+        leading: IconButton(
+          icon: const Icon(Icons.menu),
+          tooltip: 'Menu',
+          onPressed: widget.onMenu,
+        ),
+        titleSpacing: 0,
+        title: Row(
+          children: [
+            ProfileAvatar(
+              name: name,
+              photoPath: state.profilePhotoPath,
+              radius: 19,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    name.isEmpty ? 'Hello!' : 'Hello, $name',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                  ),
+                  Text(
+                    '${state.activeItems.length} saved item(s) in your vault',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
         actions: [
           IconButton(
             icon: const Icon(Icons.lock),
             tooltip: 'Lock now',
-            onPressed: widget.state.lock,
+            onPressed: state.lock,
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openEditor(context),
-        icon: const Icon(Icons.add),
-        label: const Text('Add'),
+      floatingActionButton: Padding(
+        padding: const EdgeInsets.only(bottom: kLiquidGlassBarClearance - 28),
+        child: SpeedDialFab(
+          options: [
+            for (final type in ItemType.values)
+              SpeedDialOption(
+                icon: iconForType(type),
+                label: 'Add ${type.label.toLowerCase()}',
+                onTap: () => _openEditor(context, initialType: type),
+              ),
+          ],
+        ),
       ),
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
             child: SearchBar(
               hintText: 'Search passwords',
               leading: const Icon(Icons.search),
+              elevation: const WidgetStatePropertyAll(0),
+              backgroundColor:
+                  WidgetStatePropertyAll(scheme.surfaceContainerLow),
+              shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999),
+                  side: BorderSide(
+                      color: scheme.outlineVariant.withValues(alpha: 0.6)),
+                ),
+              ),
               onChanged: (v) => setState(() => _query = v),
             ),
           ),
@@ -97,6 +189,7 @@ class _VaultHomeScreenState extends State<VaultHomeScreen> {
             child: Row(
               children: [
                 FilterChip(
+                  avatar: const Icon(Icons.star, size: 17),
                   label: const Text('Favourites'),
                   selected: _favoritesOnly,
                   onSelected: (v) => setState(() => _favoritesOnly = v),
@@ -114,46 +207,106 @@ class _VaultHomeScreenState extends State<VaultHomeScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Expanded(
-            child: _filtered.isEmpty
-                ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(32),
-                      child: Text(
-                        'Nothing here yet.\nTap Add to save your first password.',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
+            child: items.isEmpty
+                ? Center(
+                    child: state.activeItems.isEmpty
+                        ? const EmptyState(
+                            icon: Icons.key,
+                            title: 'Your vault is empty',
+                            subtitle: 'Tap Add to save your first password. '
+                                'Everything stays encrypted on this phone.',
+                          )
+                        : const EmptyState(
+                            icon: Icons.search_off,
+                            title: 'Nothing matches',
+                            subtitle:
+                                'Try a different search or clear the filters above.',
+                          ),
                   )
                 : ListView.builder(
-                    itemCount: _filtered.length,
+                    padding: const EdgeInsets.fromLTRB(
+                        16, 2, 16, kLiquidGlassBarClearance + 72),
+                    itemCount: items.length,
                     itemBuilder: (context, index) {
-                      final item = _filtered[index];
-                      return ListTile(
-                        leading: CircleAvatar(
-                          child: Text(
-                            item.title.isEmpty
-                                ? '?'
-                                : item.title[0].toUpperCase(),
-                          ),
-                        ),
-                        title: Text(item.title),
-                        subtitle: Text(item.subtitle),
-                        trailing: item.favorite
-                            ? const Icon(Icons.star, color: Colors.amber)
-                            : null,
-                        onTap: () {
-                          widget.state.touch();
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => ItemDetailScreen(
-                                state: widget.state,
-                                item: item,
+                      final item = items[index];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Appear(
+                          index: index,
+                          child: SwipeActionRow(
+                            actions: [
+                              SwipeAction(
+                                icon: Icons.visibility,
+                                label: 'View',
+                                background: scheme.primaryContainer,
+                                foreground: scheme.onPrimaryContainer,
+                                onTap: () => _openDetail(context, item),
+                              ),
+                              SwipeAction(
+                                icon: Icons.edit,
+                                label: 'Edit',
+                                background: scheme.secondaryContainer,
+                                foreground: scheme.onSecondaryContainer,
+                                onTap: () =>
+                                    _openEditor(context, existing: item),
+                              ),
+                              SwipeAction(
+                                icon: Icons.delete_outline,
+                                label: 'Delete',
+                                background: scheme.errorContainer,
+                                foreground: scheme.onErrorContainer,
+                                onTap: () => _trash(context, item),
+                              ),
+                            ],
+                            child: Card(
+                              child: ListTile(
+                                contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 6),
+                                leading: CircleAvatar(
+                                  backgroundColor: scheme.primaryContainer,
+                                  foregroundColor: scheme.onPrimaryContainer,
+                                  child: Text(
+                                    item.title.isEmpty
+                                        ? '?'
+                                        : item.title[0].toUpperCase(),
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w800),
+                                  ),
+                                ),
+                                title: Text(
+                                  item.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700),
+                                ),
+                                subtitle: Text(
+                                  item.subtitle.isEmpty
+                                      ? item.type.label
+                                      : item.subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(iconForType(item.type),
+                                        size: 19,
+                                        color: scheme.onSurfaceVariant),
+                                    if (item.favorite) ...[
+                                      const SizedBox(width: 6),
+                                      const Icon(Icons.star,
+                                          color: Colors.amber, size: 20),
+                                    ],
+                                  ],
+                                ),
+                                onTap: () => _openDetail(context, item),
                               ),
                             ),
-                          );
-                        },
+                          ),
+                        ),
                       );
                     },
                   ),
@@ -163,10 +316,43 @@ class _VaultHomeScreenState extends State<VaultHomeScreen> {
     );
   }
 
-  Future<void> _openEditor(BuildContext context) async {
+  Future<void> _openDetail(BuildContext context, VaultItem item) async {
+    widget.state.touch();
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => ItemEditorScreen(state: widget.state),
+        builder: (_) => ItemDetailScreen(state: widget.state, item: item),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _trash(BuildContext context, VaultItem item) async {
+    await widget.state.trashItem(item);
+    if (!mounted || !context.mounted) return;
+    setState(() {});
+    AppToast.success(
+      context,
+      '"${item.title}" moved to trash.',
+      actionLabel: 'Undo',
+      onAction: () async {
+        await widget.state.restoreItem(item);
+        if (mounted) setState(() {});
+      },
+    );
+  }
+
+  Future<void> _openEditor(
+    BuildContext context, {
+    VaultItem? existing,
+    ItemType? initialType,
+  }) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ItemEditorScreen(
+          state: widget.state,
+          existing: existing,
+          initialType: initialType,
+        ),
       ),
     );
     if (mounted) setState(() {});
@@ -210,13 +396,17 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     if (mounted && code != _totp) setState(() => _totp = code);
   }
 
+  /// One labelled value. Long values (passwords, URLs, package
+  /// names) wrap fully instead of hiding — no ellipsis here.
   Widget _row(String label, String value, {bool secret = false}) {
     if (value.isEmpty) return const SizedBox.shrink();
     final hidden = secret && !_showPassword;
     return ListTile(
-      title: Text(label, style: Theme.of(context).textTheme.bodySmall),
+      title: Text(label,
+          softWrap: true, style: Theme.of(context).textTheme.bodySmall),
       subtitle: Text(
         hidden ? '••••••••••' : value,
+        softWrap: true,
         style: const TextStyle(fontSize: 17),
       ),
       trailing: Row(
@@ -224,11 +414,14 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         children: [
           if (secret)
             IconButton(
-              icon: Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+              icon:
+                  Icon(_showPassword ? Icons.visibility_off : Icons.visibility),
+              tooltip: _showPassword ? 'Hide' : 'Show',
               onPressed: () => setState(() => _showPassword = !_showPassword),
             ),
           IconButton(
             icon: const Icon(Icons.copy),
+            tooltip: 'Copy $label',
             onPressed: () => copyWithToast(context, label, value),
           ),
         ],
@@ -239,22 +432,29 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
+    final scheme = Theme.of(context).colorScheme;
     final secondsLeft = 30 - (DateTime.now().second % 30);
     return Scaffold(
       appBar: AppBar(
-        title: Text(item.title),
+        title: Text(
+          item.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           IconButton(
             icon: Icon(item.favorite ? Icons.star : Icons.star_border,
                 color: item.favorite ? Colors.amber : null),
+            tooltip: item.favorite ? 'Remove favourite' : 'Mark favourite',
             onPressed: () async {
               item.favorite = !item.favorite;
               await widget.state.updateItem(item);
-              setState(() {});
+              if (mounted) setState(() {});
             },
           ),
           IconButton(
             icon: const Icon(Icons.edit),
+            tooltip: 'Edit',
             onPressed: () async {
               await Navigator.of(context).push(
                 MaterialPageRoute(
@@ -267,26 +467,15 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
           ),
           IconButton(
             icon: const Icon(Icons.delete_outline),
+            tooltip: 'Move to trash',
             onPressed: () async {
-              final confirm = await showDialog<bool>(
-                context: context,
-                builder: (context) => AlertDialog(
-                  title: const Text('Move to trash?'),
-                  content: const Text(
-                      'It stays in trash for 30 days, then is deleted forever.'),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(context, false),
-                      child: const Text('Cancel'),
-                    ),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(context, true),
-                      child: const Text('Move to trash'),
-                    ),
-                  ],
-                ),
+              final confirm = await _confirmDialog(
+                context,
+                title: 'Move to trash?',
+                body: 'It stays in trash for 30 days, then is deleted forever.',
+                confirmLabel: 'Move to trash',
               );
-              if (confirm == true && context.mounted) {
+              if (confirm && context.mounted) {
                 await widget.state.trashItem(item);
                 if (context.mounted) Navigator.of(context).pop();
               }
@@ -295,70 +484,93 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         ],
       ),
       body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
-          ListTile(
-            leading: Icon(iconForType(item.type)),
-            title: Text(item.type.label),
-            subtitle: Text(item.category),
-          ),
-          _row('Username', item.username),
-          _row(item.type == ItemType.pin ? 'PIN' : 'Password', item.password,
-              secret: true),
-          if (item.password.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: StrengthMeter(password: item.password),
-            ),
-          _row('Website', item.url),
-          _row('App package', item.packageName),
-          for (final field in item.fields)
-            _row(field.label, field.value, secret: field.secret),
-          if (item.totpSecret.isNotEmpty)
-            ListTile(
-              title: const Text('2FA code'),
-              subtitle: Text(
-                _totp ?? '------',
-                style: const TextStyle(fontSize: 24, letterSpacing: 3),
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text('${secondsLeft}s'),
-                  IconButton(
-                    icon: const Icon(Icons.copy),
-                    onPressed: _totp == null
-                        ? null
-                        : () => copyWithToast(context, '2FA code', _totp!),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: CircleAvatar(
+                    backgroundColor: scheme.primaryContainer,
+                    foregroundColor: scheme.onPrimaryContainer,
+                    child: Icon(iconForType(item.type)),
                   ),
+                  title: Text(item.type.label, softWrap: true),
+                  subtitle: Text(item.category, softWrap: true),
+                ),
+                _row('Username', item.username),
+                _row(item.type == ItemType.pin ? 'PIN' : 'Password',
+                    item.password,
+                    secret: true),
+                if (item.password.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: StrengthMeter(password: item.password),
+                  ),
+                _row('Website', item.url),
+                _row('App package', item.packageName),
+                for (final field in item.fields)
+                  _row(field.label, field.value, secret: field.secret),
+                if (item.totpSecret.isNotEmpty)
+                  ListTile(
+                    title: const Text('2FA code', softWrap: true),
+                    subtitle: Text(
+                      _totp ?? '------',
+                      softWrap: true,
+                      style: const TextStyle(fontSize: 24, letterSpacing: 3),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('${secondsLeft}s'),
+                        IconButton(
+                          icon: const Icon(Icons.copy),
+                          tooltip: 'Copy 2FA code',
+                          onPressed: _totp == null
+                              ? null
+                              : () =>
+                                  copyWithToast(context, '2FA code', _totp!),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (item.notes.isNotEmpty)
+                  ListTile(
+                    title: const Text('Notes', softWrap: true),
+                    subtitle: Text(item.notes, softWrap: true),
+                  ),
+              ],
+            ),
+          ),
+          if (item.history.isNotEmpty) ...[
+            const SectionHeader(title: 'Password history', icon: Icons.history),
+            Card(
+              child: Column(
+                children: [
+                  for (final entry in item.history.reversed)
+                    ListTile(
+                      title: Text(
+                        _showPassword ? entry.password : '••••••••••',
+                        softWrap: true,
+                      ),
+                      subtitle: Text(
+                        DateTime.fromMillisecondsSinceEpoch(entry.changedAt)
+                            .toLocal()
+                            .toString()
+                            .split('.')
+                            .first,
+                        softWrap: true,
+                      ),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.copy),
+                        tooltip: 'Copy old password',
+                        onPressed: () => copyWithToast(
+                            context, 'Old password', entry.password),
+                      ),
+                    ),
                 ],
               ),
             ),
-          if (item.notes.isNotEmpty)
-            ListTile(
-              title: const Text('Notes'),
-              subtitle: Text(item.notes),
-            ),
-          if (item.history.isNotEmpty) ...[
-            const Divider(),
-            const ListTile(title: Text('Password history')),
-            for (final entry in item.history.reversed)
-              ListTile(
-                title: Text(
-                  _showPassword ? entry.password : '••••••••••',
-                ),
-                subtitle: Text(
-                  DateTime.fromMillisecondsSinceEpoch(entry.changedAt)
-                      .toLocal()
-                      .toString()
-                      .split('.')
-                      .first,
-                ),
-                trailing: IconButton(
-                  icon: const Icon(Icons.copy),
-                  onPressed: () =>
-                      copyWithToast(context, 'Old password', entry.password),
-                ),
-              ),
           ],
         ],
       ),
@@ -367,10 +579,16 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
 }
 
 class ItemEditorScreen extends StatefulWidget {
-  const ItemEditorScreen({super.key, required this.state, this.existing});
+  const ItemEditorScreen({
+    super.key,
+    required this.state,
+    this.existing,
+    this.initialType,
+  });
 
   final AppState state;
   final VaultItem? existing;
+  final ItemType? initialType;
 
   @override
   State<ItemEditorScreen> createState() => _ItemEditorScreenState();
@@ -392,7 +610,7 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
   void initState() {
     super.initState();
     final e = widget.existing;
-    _type = e?.type ?? ItemType.login;
+    _type = e?.type ?? widget.initialType ?? ItemType.login;
     _category = e?.category ?? 'General';
     _title.text = e?.title ?? '';
     _username.text = e?.username ?? '';
@@ -430,14 +648,24 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
       _ => <(String, bool)>[],
     };
     for (final (label, secret) in templates) {
-      _fields.add((TextEditingController(text: label), TextEditingController(), secret));
+      _fields.add((
+        TextEditingController(text: label),
+        TextEditingController(),
+        secret
+      ));
     }
   }
 
   @override
   void dispose() {
     for (final c in [
-      _title, _username, _password, _url, _packageName, _notes, _totp,
+      _title,
+      _username,
+      _password,
+      _url,
+      _packageName,
+      _notes,
+      _totp,
     ]) {
       c.dispose();
     }
@@ -451,6 +679,8 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
   Future<void> _generate() async {
     final generated = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
       builder: (_) => const GeneratorSheet(),
     );
     if (generated != null) {
@@ -460,9 +690,7 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
 
   Future<void> _save() async {
     if (_title.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Give it a name first.')),
-      );
+      AppToast.warning(context, 'Give it a name first.');
       return;
     }
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -492,8 +720,7 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
         updatedAt: now,
       ));
     } else {
-      if (existing.password.isNotEmpty &&
-          existing.password != _password.text) {
+      if (existing.password.isNotEmpty && existing.password != _password.text) {
         existing.history.add(PasswordHistoryEntry(
           password: existing.password,
           changedAt: now,
@@ -513,7 +740,11 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
         ..updatedAt = now;
       await widget.state.updateItem(existing);
     }
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) {
+      AppToast.success(
+          context, existing == null ? 'Item saved.' : 'Changes saved.');
+      Navigator.of(context).pop();
+    }
   }
 
   @override
@@ -524,6 +755,11 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
       _category,
     }.toList()
       ..sort();
+    // Narrow screens / large font: stack extra-field label + value
+    // instead of squeezing them into one row where text hides.
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
+    final stackFields =
+        MediaQuery.sizeOf(context).width < 380 || textScale > 1.3;
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.existing == null ? 'Add item' : 'Edit item'),
@@ -532,10 +768,11 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
               for (final type in ItemType.values)
                 ChoiceChip(
@@ -611,13 +848,18 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
-            value: _category,
+            initialValue: _category,
+            isExpanded: true,
             decoration: const InputDecoration(
               labelText: 'Category',
               border: OutlineInputBorder(),
             ),
             items: categories
-                .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                .map((c) => DropdownMenuItem(
+                      value: c,
+                      child:
+                          Text(c, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    ))
                 .toList(),
             onChanged: (v) => setState(() => _category = v ?? 'General'),
           ),
@@ -637,6 +879,7 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
             children: [
               const Expanded(
                 child: Text('Extra fields',
+                    softWrap: true,
                     style: TextStyle(fontWeight: FontWeight.bold)),
               ),
               TextButton.icon(
@@ -653,38 +896,74 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
           for (var i = 0; i < _fields.length; i++)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    flex: 2,
-                    child: TextField(
-                      controller: _fields[i].$1,
-                      decoration: const InputDecoration(
-                        labelText: 'Label',
-                        border: OutlineInputBorder(),
-                      ),
+              child: stackFields
+                  ? Column(
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _fields[i].$1,
+                                decoration: const InputDecoration(
+                                  labelText: 'Label',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline),
+                              tooltip: 'Remove field',
+                              onPressed: () =>
+                                  setState(() => _fields.removeAt(i)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _fields[i].$2,
+                          obscureText: _fields[i].$3,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          decoration: const InputDecoration(
+                            labelText: 'Value',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: TextField(
+                            controller: _fields[i].$1,
+                            decoration: const InputDecoration(
+                              labelText: 'Label',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 3,
+                          child: TextField(
+                            controller: _fields[i].$2,
+                            obscureText: _fields[i].$3,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            decoration: const InputDecoration(
+                              labelText: 'Value',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline),
+                          tooltip: 'Remove field',
+                          onPressed: () => setState(() => _fields.removeAt(i)),
+                        ),
+                      ],
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    flex: 3,
-                    child: TextField(
-                      controller: _fields[i].$2,
-                      obscureText: _fields[i].$3,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      decoration: const InputDecoration(
-                        labelText: 'Value',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () => setState(() => _fields.removeAt(i)),
-                  ),
-                ],
-              ),
             ),
           const SizedBox(height: 4),
           TextField(
@@ -696,21 +975,29 @@ class _ItemEditorScreenState extends State<ItemEditorScreen> {
             ),
           ),
           const SizedBox(height: 24),
-          FilledButton(onPressed: _save, child: const Text('Save')),
+          FilledButton(
+            onPressed: _save,
+            child: const Text('Save', softWrap: true),
+          ),
         ],
       ),
     );
   }
 }
 
-class GeneratorSheet extends StatefulWidget {
-  const GeneratorSheet({super.key});
+/// Password generator body, shared by the bottom sheet (inside the
+/// editor) and the Generator tab.
+class GeneratorBody extends StatefulWidget {
+  const GeneratorBody({super.key, this.onUse});
+
+  /// When set (bottom-sheet mode), shows a "Use this" button.
+  final ValueChanged<String>? onUse;
 
   @override
-  State<GeneratorSheet> createState() => _GeneratorSheetState();
+  State<GeneratorBody> createState() => _GeneratorBodyState();
 }
 
-class _GeneratorSheetState extends State<GeneratorSheet> {
+class _GeneratorBodyState extends State<GeneratorBody> {
   bool _passphrase = false;
   double _length = 16;
   bool _upper = true;
@@ -737,101 +1024,172 @@ class _GeneratorSheetState extends State<GeneratorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Password generator',
-              style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 16),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: SelectableText(
-                _generated,
-                style: const TextStyle(fontSize: 18, fontFamily: 'monospace'),
-              ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: SelectableText(
+              _generated,
+              style: const TextStyle(fontSize: 18, fontFamily: 'monospace'),
             ),
           ),
-          const SizedBox(height: 8),
-          StrengthMeter(password: _generated),
-          SwitchListTile(
-            title: const Text('Passphrase (easy to type)'),
-            value: _passphrase,
-            onChanged: (v) => setState(() {
-              _passphrase = v;
-              _regenerate();
-            }),
-          ),
-          if (!_passphrase) ...[
-            Row(
-              children: [
-                const Text('Length'),
-                Expanded(
-                  child: Slider(
-                    value: _length,
-                    min: 8,
-                    max: 40,
-                    divisions: 32,
-                    label: _length.round().toString(),
-                    onChanged: (v) => setState(() {
-                      _length = v;
-                      _regenerate();
-                    }),
-                  ),
-                ),
-                Text(_length.round().toString()),
-              ],
-            ),
-            Wrap(
-              spacing: 8,
-              children: [
-                FilterChip(
-                  label: const Text('ABC'),
-                  selected: _upper,
-                  onSelected: (v) => setState(() {
-                    _upper = v;
-                    _regenerate();
-                  }),
-                ),
-                FilterChip(
-                  label: const Text('123'),
-                  selected: _digits,
-                  onSelected: (v) => setState(() {
-                    _digits = v;
-                    _regenerate();
-                  }),
-                ),
-                FilterChip(
-                  label: const Text('#@!'),
-                  selected: _symbols,
-                  onSelected: (v) => setState(() {
-                    _symbols = v;
-                    _regenerate();
-                  }),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 16),
+        ),
+        const SizedBox(height: 10),
+        StrengthMeter(password: _generated),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Passphrase (easy to type)', softWrap: true),
+          value: _passphrase,
+          onChanged: (v) => setState(() {
+            _passphrase = v;
+            _regenerate();
+          }),
+        ),
+        if (!_passphrase) ...[
           Row(
             children: [
-              OutlinedButton.icon(
-                onPressed: () => setState(_regenerate),
-                icon: const Icon(Icons.refresh),
-                label: const Text('New one'),
-              ),
-              const SizedBox(width: 12),
+              const Text('Length'),
               Expanded(
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(context, _generated),
-                  child: const Text('Use this'),
+                child: Slider(
+                  value: _length,
+                  min: 8,
+                  max: 40,
+                  divisions: 32,
+                  label: _length.round().toString(),
+                  onChanged: (v) => setState(() {
+                    _length = v;
+                    _regenerate();
+                  }),
                 ),
+              ),
+              Text(_length.round().toString()),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilterChip(
+                label: const Text('ABC'),
+                selected: _upper,
+                onSelected: (v) => setState(() {
+                  _upper = v;
+                  _regenerate();
+                }),
+              ),
+              FilterChip(
+                label: const Text('123'),
+                selected: _digits,
+                onSelected: (v) => setState(() {
+                  _digits = v;
+                  _regenerate();
+                }),
+              ),
+              FilterChip(
+                label: const Text('#@!'),
+                selected: _symbols,
+                onSelected: (v) => setState(() {
+                  _symbols = v;
+                  _regenerate();
+                }),
               ),
             ],
           ),
+        ],
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => setState(_regenerate),
+              icon: const Icon(Icons.refresh),
+              label: const Text('New one', softWrap: true),
+            ),
+            OutlinedButton.icon(
+              onPressed: () =>
+                  copyWithToast(context, 'Generated password', _generated),
+              icon: const Icon(Icons.copy),
+              label: const Text('Copy', softWrap: true),
+            ),
+            if (widget.onUse != null)
+              FilledButton(
+                onPressed: () => widget.onUse!(_generated),
+                child: const Text('Use this', softWrap: true),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class GeneratorSheet extends StatelessWidget {
+  const GeneratorSheet({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    // Scrollable so nothing hides on small screens / large fonts.
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.fromLTRB(
+            20, 4, 20, 20 + MediaQuery.viewInsetsOf(context).bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Password generator',
+                softWrap: true, style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 16),
+            GeneratorBody(
+              onUse: (value) => Navigator.pop(context, value),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Generator tab in the main shell.
+class GeneratorScreen extends StatelessWidget {
+  const GeneratorScreen({super.key, required this.state, this.onMenu});
+
+  final AppState state;
+  final VoidCallback? onMenu;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.menu),
+          tooltip: 'Menu',
+          onPressed: onMenu,
+        ),
+        title: const Text('Generator'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.lock),
+            tooltip: 'Lock now',
+            onPressed: state.lock,
+          ),
+        ],
+      ),
+      body: ListView(
+        padding:
+            const EdgeInsets.fromLTRB(16, 12, 16, kLiquidGlassBarClearance),
+        children: const [
+          Text(
+            'Make a strong password here, copy it, and use it '
+            'wherever you are signing up. Nothing leaves this phone.',
+            softWrap: true,
+          ),
+          SizedBox(height: 16),
+          GeneratorBody(),
         ],
       ),
     );
@@ -839,71 +1197,150 @@ class _GeneratorSheetState extends State<GeneratorSheet> {
 }
 
 class HealthScreen extends StatelessWidget {
-  const HealthScreen({super.key, required this.state});
+  const HealthScreen({super.key, required this.state, this.onMenu});
 
   final AppState state;
+  final VoidCallback? onMenu;
 
   Widget _section(
     BuildContext context,
+    int index,
     String title,
     String subtitle,
     List<VaultItem> items,
     IconData icon,
     Color color,
   ) {
-    return Card(
-      margin: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      child: ExpansionTile(
-        leading: Icon(icon, color: color),
-        title: Text('$title (${items.length})'),
-        subtitle: Text(subtitle),
-        children: items.isEmpty
-            ? [
-                const ListTile(
-                  leading: Icon(Icons.check_circle, color: Colors.green),
-                  title: Text('All good here'),
-                ),
-              ]
-            : items
-                .map((item) => ListTile(
-                      title: Text(item.title),
-                      subtitle: Text(item.subtitle),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              ItemDetailScreen(state: state, item: item),
-                        ),
-                      ),
-                    ))
-                .toList(),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Appear(
+        index: index,
+        child: Card(
+          child: ExpansionTile(
+            shape: const Border(),
+            collapsedShape: const Border(),
+            leading: Icon(icon, color: color),
+            title: Text('$title (${items.length})', softWrap: true),
+            subtitle: Text(subtitle, softWrap: true),
+            children: items.isEmpty
+                ? [
+                    const ListTile(
+                      leading: Icon(Icons.check_circle, color: Colors.green),
+                      title: Text('All good here', softWrap: true),
+                    ),
+                  ]
+                : items
+                    .map((item) => ListTile(
+                          title: Text(item.title,
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: Text(item.subtitle,
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  ItemDetailScreen(state: state, item: item),
+                            ),
+                          ),
+                        ))
+                    .toList(),
+          ),
+        ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final total = state.activeItems.length;
+    final issues = state.weakItems.length +
+        state.reusedItems.length +
+        state.oldItems.length;
     return Scaffold(
-      appBar: AppBar(title: const Text('Password health')),
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.menu),
+          tooltip: 'Menu',
+          onPressed: onMenu,
+        ),
+        title: const Text('Password health'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.lock),
+            tooltip: 'Lock now',
+            onPressed: state.lock,
+          ),
+        ],
+      ),
       body: ListView(
+        padding: const EdgeInsets.only(bottom: kLiquidGlassBarClearance),
         children: [
-          const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text(
-              'Checked on this phone only. ChabiBook has no internet, '
-              'so it cannot check if a password leaked online.',
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            child: Card(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 28,
+                      backgroundColor: issues == 0
+                          ? Colors.green.withValues(alpha: 0.15)
+                          : scheme.errorContainer,
+                      child: Icon(
+                        issues == 0
+                            ? Icons.verified_user
+                            : Icons.health_and_safety,
+                        size: 30,
+                        color: issues == 0
+                            ? Colors.green.shade700
+                            : scheme.onErrorContainer,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            issues == 0
+                                ? 'Your vault looks healthy'
+                                : '$issues thing(s) to look at',
+                            softWrap: true,
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Checked on this phone only, across '
+                            '$total saved item(s). ChabiBook has no '
+                            'internet, so it cannot check if a password '
+                            'leaked online.',
+                            softWrap: true,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
-          _section(context, 'Weak passwords', 'Easy to guess. Change these.',
+          _section(context, 0, 'Weak passwords', 'Easy to guess. Change these.',
               state.weakItems, Icons.warning_amber, Colors.orange),
           _section(
               context,
+              1,
               'Reused passwords',
               'Same password in more than one place.',
               state.reusedItems,
               Icons.copy_all,
               Colors.red),
-          _section(context, 'Old passwords', 'Not changed in over a year.',
+          _section(context, 2, 'Old passwords', 'Not changed in over a year.',
               state.oldItems, Icons.history, Colors.blueGrey),
         ],
       ),
@@ -911,64 +1348,111 @@ class HealthScreen extends StatelessWidget {
   }
 }
 
-class TrashScreen extends StatelessWidget {
+class TrashScreen extends StatefulWidget {
   const TrashScreen({super.key, required this.state});
 
   final AppState state;
 
   @override
+  State<TrashScreen> createState() => _TrashScreenState();
+}
+
+class _TrashScreenState extends State<TrashScreen> {
+  Future<void> _deleteForever(VaultItem item) async {
+    final confirm = await _confirmDialog(
+      context,
+      title: 'Delete forever?',
+      body: 'This cannot be undone.',
+      confirmLabel: 'Delete forever',
+    );
+    if (confirm) {
+      await widget.state.deleteForever(item);
+      if (mounted) {
+        setState(() {});
+        AppToast.success(context, '"${item.title}" deleted forever.');
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final state = widget.state;
+    final scheme = Theme.of(context).colorScheme;
     final trashed = state.trashedItems;
     return Scaffold(
       appBar: AppBar(title: const Text('Trash')),
       body: trashed.isEmpty
-          ? const Center(child: Text('Trash is empty.'))
+          ? const Center(
+              child: EmptyState(
+                icon: Icons.delete_outline,
+                title: 'Trash is empty',
+                subtitle:
+                    'Deleted items stay here for 30 days, then vanish forever.',
+              ),
+            )
           : ListView.builder(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
               itemCount: trashed.length,
               itemBuilder: (context, index) {
                 final item = trashed[index];
-                return ListTile(
-                  leading: Icon(iconForType(item.type)),
-                  title: Text(item.title),
-                  subtitle: const Text('Deleted items vanish after 30 days'),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        icon: const Icon(Icons.restore),
-                        tooltip: 'Restore',
-                        onPressed: () => state.restoreItem(item),
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Appear(
+                    index: index,
+                    child: SwipeActionRow(
+                      actions: [
+                        SwipeAction(
+                          icon: Icons.restore,
+                          label: 'Restore',
+                          background: scheme.primaryContainer,
+                          foreground: scheme.onPrimaryContainer,
+                          onTap: () async {
+                            await state.restoreItem(item);
+                            if (mounted && context.mounted) {
+                              setState(() {});
+                              AppToast.success(
+                                  context, '"${item.title}" restored.');
+                            }
+                          },
+                        ),
+                        SwipeAction(
+                          icon: Icons.delete_forever,
+                          label: 'Delete',
+                          background: scheme.errorContainer,
+                          foreground: scheme.onErrorContainer,
+                          onTap: () => _deleteForever(item),
+                        ),
+                      ],
+                      child: Card(
+                        child: ListTile(
+                          leading: Icon(iconForType(item.type)),
+                          title: Text(item.title,
+                              maxLines: 1, overflow: TextOverflow.ellipsis),
+                          subtitle: const Text(
+                            'Deleted items vanish after 30 days',
+                            softWrap: true,
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                icon: const Icon(Icons.restore),
+                                tooltip: 'Restore',
+                                onPressed: () async {
+                                  await state.restoreItem(item);
+                                  if (mounted) setState(() {});
+                                },
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.delete_forever),
+                                tooltip: 'Delete forever',
+                                onPressed: () => _deleteForever(item),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.delete_forever),
-                        tooltip: 'Delete forever',
-                        onPressed: () async {
-                          final confirm = await showDialog<bool>(
-                            context: context,
-                            builder: (context) => AlertDialog(
-                              title: const Text('Delete forever?'),
-                              content: const Text(
-                                  'This cannot be undone.'),
-                              actions: [
-                                TextButton(
-                                  onPressed: () =>
-                                      Navigator.pop(context, false),
-                                  child: const Text('Cancel'),
-                                ),
-                                FilledButton(
-                                  onPressed: () =>
-                                      Navigator.pop(context, true),
-                                  child: const Text('Delete forever'),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (confirm == true) {
-                            await state.deleteForever(item);
-                          }
-                        },
-                      ),
-                    ],
+                    ),
                   ),
                 );
               },

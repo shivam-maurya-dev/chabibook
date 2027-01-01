@@ -5,17 +5,24 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/app_theme.dart';
 import '../../core/vault_crypto.dart';
 import '../../data/native_bridge.dart';
 import '../../data/vault_store.dart';
 import '../state/app_state.dart';
+import '../widgets/app_toast.dart';
+import '../widgets/common.dart';
+import '../widgets/liquid_glass_tab_bar.dart';
+import '../widgets/profile_avatar.dart';
+import 'photo_crop_screen.dart';
 import 'auth_screens.dart';
 import 'vault_screens.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.state});
+  const SettingsScreen({super.key, required this.state, this.onMenu});
 
   final AppState state;
+  final VoidCallback? onMenu;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -43,9 +50,70 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   void _toast(String message) {
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+    if (mounted) AppToast.info(context, message);
+  }
+
+  void _toastError(String message) {
+    if (mounted) AppToast.error(context, message);
+  }
+
+  Future<void> _editProfileName() async {
+    final controller = TextEditingController(text: widget.state.profileName);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Your name', softWrap: true),
+        content: SingleChildScrollView(
+          child: TextField(
+            controller: controller,
+            autofocus: true,
+            textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(
+              labelText: 'Name shown on the home screen',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel', softWrap: true),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: const Text('Save', softWrap: true),
+          ),
+        ],
+      ),
+    );
+    if (result != null) {
+      await widget.state.setProfileName(result);
+      _toast('Profile name saved.');
+    }
+  }
+
+  Future<void> _pickProfilePhoto() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.image,
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+    final file = picked.files.first;
+    final bytes = file.bytes ??
+        (file.path != null ? await File(file.path!).readAsBytes() : null);
+    if (bytes == null) {
+      _toastError('Could not read that image.');
+      return;
+    }
+    if (!mounted) return;
+    final cropped = await Navigator.of(context).push<Uint8List>(
+      MaterialPageRoute(
+        builder: (_) => PhotoCropScreen(imageBytes: bytes),
+      ),
+    );
+    if (cropped != null) {
+      await widget.state.setProfilePhoto(cropped);
+      _toast('Profile photo saved.');
     }
   }
 
@@ -54,8 +122,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(title),
-        content: PasswordField(controller: controller, label: label),
+        title: Text(title, softWrap: true),
+        content: SingleChildScrollView(
+          child: PasswordField(controller: controller, label: label),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -78,7 +148,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await widget.state.store!.unlockWithPassword(password);
       return true;
     } catch (_) {
-      _toast('Wrong master password.');
+      _toastError('Wrong master password.');
       return false;
     }
   }
@@ -92,24 +162,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setLocal) => AlertDialog(
-          title: const Text('New master password'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              PasswordField(
-                controller: controller,
-                label: 'New master password',
-                onChanged: (_) => setLocal(() {}),
-              ),
-              const SizedBox(height: 8),
-              StrengthMeter(password: controller.text),
-              const SizedBox(height: 8),
-              PasswordField(
-                controller: confirm,
-                label: 'Confirm',
-                onChanged: (_) => setLocal(() {}),
-              ),
-            ],
+          title: const Text('New master password', softWrap: true),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PasswordField(
+                  controller: controller,
+                  label: 'New master password',
+                  onChanged: (_) => setLocal(() {}),
+                ),
+                const SizedBox(height: 8),
+                StrengthMeter(password: controller.text),
+                const SizedBox(height: 8),
+                PasswordField(
+                  controller: confirm,
+                  label: 'Confirm',
+                  onChanged: (_) => setLocal(() {}),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -140,14 +212,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Your recovery key'),
-        content: SelectableText(
-          key,
-          style: const TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-            fontFamily: 'monospace',
-          ),
+        title: const Text('Your recovery key', softWrap: true),
+        content: SingleChildScrollView(
+          child: RecoveryKeyText(text: key),
         ),
         actions: [
           FilledButton(
@@ -167,7 +234,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       'Password for the backup file',
     );
     if (backupPassword == null || backupPassword.length < 8) {
-      _toast('Backup password needs at least 8 characters.');
+      _toastError('Backup password needs at least 8 characters.');
       return;
     }
     final content =
@@ -187,7 +254,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final bytes = file.bytes ??
         (file.path != null ? await File(file.path!).readAsBytes() : null);
     if (bytes == null) {
-      _toast('Could not read that file.');
+      _toastError('Could not read that file.');
       return;
     }
     if (!mounted) return;
@@ -203,7 +270,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       widget.state.lock();
       await widget.state.init();
     } catch (_) {
-      _toast('Restore failed. Wrong password or damaged file.');
+      _toastError('Restore failed. Wrong password or damaged file.');
     }
   }
 
@@ -217,12 +284,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final bytes = file.bytes ??
         (file.path != null ? await File(file.path!).readAsBytes() : null);
     if (bytes == null) {
-      _toast('Could not read that file.');
+      _toastError('Could not read that file.');
       return;
     }
     final imported = parseChromeCsv(utf8.decode(bytes));
     if (imported.isEmpty) {
-      _toast('No passwords found in that CSV.');
+      _toastError('No passwords found in that CSV.');
       return;
     }
     for (final item in imported) {
@@ -235,79 +302,163 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
+    final scheme = Theme.of(context).colorScheme;
+    final name = state.profileName.trim();
     return Scaffold(
-      appBar: AppBar(title: const Text('Settings')),
-      body: ListView(
-        children: [
-          const ListTile(
-            title: Text('Security',
-                style: TextStyle(fontWeight: FontWeight.bold)),
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.menu),
+          tooltip: 'Menu',
+          onPressed: widget.onMenu,
+        ),
+        title: const Text('Settings'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.lock),
+            tooltip: 'Lock now',
+            onPressed: state.lock,
           ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: kLiquidGlassBarClearance),
+        children: [
+          const SectionHeader(title: 'Profile', icon: Icons.person),
+          Card(
+            margin: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              children: [
+                ListTile(
+                  leading: ProfileAvatar(
+                    name: name,
+                    photoPath: state.profilePhotoPath,
+                    radius: 26,
+                  ),
+                  title: Text(
+                    name.isEmpty ? 'Add your name' : name,
+                    softWrap: true,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    'Shown on the home screen and sidebar. '
+                    'Only on this phone.',
+                    softWrap: true,
+                  ),
+                  trailing: const Icon(Icons.edit),
+                  onTap: _editProfileName,
+                ),
+                ListTile(
+                  leading: const Icon(Icons.photo_camera),
+                  title: const Text('Profile photo', softWrap: true),
+                  subtitle: const Text(
+                    'Pick a photo and crop it to a circle',
+                    softWrap: true,
+                  ),
+                  onTap: _pickProfilePhoto,
+                ),
+                if (state.profilePhotoPath != null)
+                  ListTile(
+                    leading: const Icon(Icons.no_photography),
+                    title: const Text('Remove photo', softWrap: true),
+                    onTap: () async {
+                      await state.removeProfilePhoto();
+                      _toast('Profile photo removed.');
+                    },
+                  ),
+              ],
+            ),
+          ),
+          const SectionHeader(title: 'Security', icon: Icons.shield),
           SwitchListTile(
-            title: const Text('Fingerprint unlock'),
-            subtitle: Text(_biometricAvailable == false
-                ? 'No fingerprint set up on this phone'
-                : 'Unlock with fingerprint instead of typing'),
+            title: const Text('Fingerprint unlock', softWrap: true),
+            subtitle: Text(
+              _biometricAvailable == false
+                  ? 'No fingerprint set up on this phone'
+                  : 'Unlock with fingerprint instead of typing',
+              softWrap: true,
+            ),
             value: state.biometricEnabled,
             onChanged: _biometricAvailable == false
                 ? null
                 : (v) async {
                     if (v) {
                       final ok = await state.enableBiometric();
-                      _toast(ok
-                          ? 'Fingerprint unlock on.'
-                          : 'Could not turn it on.');
+                      if (ok) {
+                        _toast('Fingerprint unlock on.');
+                      } else {
+                        _toastError('Could not turn it on.');
+                      }
                     } else {
                       await state.disableBiometric();
                     }
                     setState(() {});
                   },
           ),
-          ListTile(
-            title: const Text('Auto-lock'),
-            subtitle: Text(state.autoLockMinutes == 0
-                ? 'Immediately when app goes to background'
-                : 'After ${state.autoLockMinutes} minute(s)'),
-            trailing: DropdownButton<int>(
-              value: state.autoLockMinutes,
-              items: const [
-                DropdownMenuItem(value: 0, child: Text('Immediately')),
-                DropdownMenuItem(value: 1, child: Text('1 minute')),
-                DropdownMenuItem(value: 5, child: Text('5 minutes')),
-                DropdownMenuItem(value: 15, child: Text('15 minutes')),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Auto-lock',
+                    softWrap: true,
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 4),
+                Text(
+                  state.autoLockMinutes == 0
+                      ? 'Locks immediately when the app goes to background'
+                      : 'Locks after ${state.autoLockMinutes} minute(s) '
+                          'without use',
+                  softWrap: true,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (minutes, label) in const [
+                      (0, 'Immediately'),
+                      (1, '1 minute'),
+                      (5, '5 minutes'),
+                      (15, '15 minutes'),
+                    ])
+                      ChoiceChip(
+                        label: Text(label),
+                        selected: state.autoLockMinutes == minutes,
+                        onSelected: (_) async {
+                          await state.setAutoLockMinutes(minutes);
+                          setState(() {});
+                        },
+                      ),
+                  ],
+                ),
               ],
-              onChanged: (v) async {
-                if (v != null) await state.setAutoLockMinutes(v);
-                setState(() {});
-              },
             ),
           ),
           ListTile(
             leading: const Icon(Icons.key),
-            title: const Text('Change master password'),
+            title: const Text('Change master password', softWrap: true),
             onTap: _changeMasterPassword,
           ),
           ListTile(
             leading: const Icon(Icons.emergency),
-            title: const Text('Show recovery key'),
-            subtitle: const Text('Needs master password'),
+            title: const Text('Show recovery key', softWrap: true),
+            subtitle: const Text('Needs master password', softWrap: true),
             onTap: _showRecoveryKey,
           ),
-          const Divider(),
-          const ListTile(
-            title: Text('Autofill',
-                style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
+          const SectionHeader(title: 'Autofill', icon: Icons.auto_fix_high),
           ListTile(
             leading: const Icon(Icons.auto_fix_high),
-            title: Text(_autofillEnabled == true
-                ? 'Autofill is on'
-                : 'Turn on autofill'),
+            title: Text(
+              _autofillEnabled == true ? 'Autofill is on' : 'Turn on autofill',
+              softWrap: true,
+            ),
             subtitle: const Text(
               'ChabiBook can fill passwords in other apps and websites. '
               'Banking apps block autofill for your safety — copy from '
               'here instead. In Chrome, also choose "Autofill using '
               'another service" in Chrome settings.',
+              softWrap: true,
             ),
             trailing: _autofillEnabled == true
                 ? const Icon(Icons.check_circle, color: Colors.green)
@@ -318,67 +469,158 @@ class _SettingsScreenState extends State<SettingsScreen> {
               await _refresh();
             },
           ),
-          const Divider(),
-          const ListTile(
-            title: Text('Backup & import',
-                style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
+          const SectionHeader(title: 'Backup & import', icon: Icons.backup),
           ListTile(
             leading: const Icon(Icons.backup),
-            title: const Text('Export encrypted backup'),
-            subtitle: const Text('Save a locked copy of your vault'),
+            title: const Text('Export encrypted backup', softWrap: true),
+            subtitle:
+                const Text('Save a locked copy of your vault', softWrap: true),
             onTap: _exportBackup,
           ),
           ListTile(
             leading: const Icon(Icons.restore),
-            title: const Text('Restore encrypted backup'),
-            subtitle: const Text('Replaces the current vault'),
+            title: const Text('Restore encrypted backup', softWrap: true),
+            subtitle: const Text('Replaces the current vault', softWrap: true),
             onTap: _importBackup,
           ),
           ListTile(
             leading: const Icon(Icons.upload_file),
-            title: const Text('Import from Chrome (CSV)'),
-            subtitle: const Text('Chrome > Passwords > Export'),
+            title: const Text('Import from Chrome (CSV)', softWrap: true),
+            subtitle: const Text('Chrome > Passwords > Export', softWrap: true),
             onTap: _importChromeCsv,
           ),
-          const Divider(),
-          const ListTile(
-            title: Text('Look', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-          ListTile(
-            title: const Text('Theme'),
-            trailing: DropdownButton<ThemeMode>(
-              value: state.themeMode,
-              items: const [
-                DropdownMenuItem(
-                    value: ThemeMode.system, child: Text('Phone setting')),
-                DropdownMenuItem(value: ThemeMode.light, child: Text('Light')),
-                DropdownMenuItem(value: ThemeMode.dark, child: Text('Dark')),
+          const SectionHeader(title: 'Look', icon: Icons.palette),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Theme',
+                    softWrap: true,
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (mode, label, icon) in const [
+                      (ThemeMode.system, 'Phone setting', Icons.phone_android),
+                      (ThemeMode.light, 'Light', Icons.light_mode),
+                      (ThemeMode.dark, 'Dark', Icons.dark_mode),
+                    ])
+                      ChoiceChip(
+                        avatar: Icon(icon, size: 17),
+                        label: Text(label),
+                        selected: state.themeMode == mode,
+                        onSelected: (_) async {
+                          await state.setThemeMode(mode);
+                          setState(() {});
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                const Text('Colour theme',
+                    softWrap: true,
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
+                    for (final theme in chabiColorThemes)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () async {
+                          await state.setColorTheme(theme.id);
+                          setState(() {});
+                        },
+                        child: SizedBox(
+                          width: 76,
+                          child: Column(
+                            children: [
+                              Container(
+                                width: 52,
+                                height: 52,
+                                decoration: BoxDecoration(
+                                  color: theme.seed,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: state.colorThemeId == theme.id
+                                        ? scheme.onSurface
+                                        : scheme.outlineVariant,
+                                    width:
+                                        state.colorThemeId == theme.id ? 3 : 1,
+                                  ),
+                                ),
+                                child: state.colorThemeId == theme.id
+                                    ? const Icon(Icons.check,
+                                        color: Colors.white)
+                                    : null,
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                theme.label,
+                                textAlign: TextAlign.center,
+                                softWrap: true,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                const Text('Font',
+                    softWrap: true,
+                    style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final font in chabiFonts)
+                      ChoiceChip(
+                        label: Text(
+                          font.label,
+                          style: TextStyle(fontFamily: font.family),
+                        ),
+                        selected: state.fontId == font.id,
+                        onSelected: (_) async {
+                          await state.setFont(font.id);
+                          setState(() {});
+                        },
+                      ),
+                  ],
+                ),
               ],
-              onChanged: (v) async {
-                if (v != null) await state.setThemeMode(v);
-                setState(() {});
-              },
             ),
           ),
-          const Divider(),
+          const Divider(height: 32),
           ListTile(
             leading: const Icon(Icons.delete_outline),
-            title: const Text('Trash'),
+            title: const Text('Trash', softWrap: true),
+            subtitle: Text(
+              '${state.trashedItems.length} deleted item(s)',
+              softWrap: true,
+            ),
+            trailing: const Icon(Icons.chevron_right),
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute(
                 builder: (_) => TrashScreen(state: state),
               ),
             ),
           ),
-          ListTile(
-            leading: const Icon(Icons.info_outline),
-            title: const Text('About ChabiBook'),
-            subtitle: const Text(
-              'Version 1.0.0. Offline password manager. '
+          const ListTile(
+            leading: Icon(Icons.info_outline),
+            title: Text('About ChabiBook', softWrap: true),
+            subtitle: Text(
+              'Version 1.1.0. Offline password manager. '
               'No account, no server, no internet permission. '
               'Your vault is encrypted with Argon2id + AES-256-GCM '
               'and never leaves this phone unless you export a backup.',
+              softWrap: true,
             ),
           ),
         ],

@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../../core/vault_crypto.dart';
 import '../../data/native_bridge.dart';
 import '../state/app_state.dart';
+import '../widgets/app_toast.dart';
 
 class StrengthMeter extends StatelessWidget {
   const StrengthMeter({super.key, required this.password});
@@ -97,6 +99,149 @@ class _PasswordFieldState extends State<PasswordField> {
   }
 }
 
+/// Animated lock header for the unlock / onboarding screens:
+/// a shield badge that gently pulses, with domino-style tiles
+/// underneath that flip up one by one as the master password is
+/// typed, and a shake when an attempt fails.
+class LockHeader extends StatefulWidget {
+  const LockHeader({
+    super.key,
+    required this.typedLength,
+    required this.shakeCount,
+    this.unlockedIcon = false,
+  });
+
+  final int typedLength;
+  final int shakeCount;
+  final bool unlockedIcon;
+
+  @override
+  State<LockHeader> createState() => _LockHeaderState();
+}
+
+class _LockHeaderState extends State<LockHeader>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulse = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1800),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final tiles = math.min(widget.typedLength, 12);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TweenAnimationBuilder<double>(
+          key: ValueKey(widget.shakeCount),
+          tween: Tween(begin: 0, end: 1),
+          duration: const Duration(milliseconds: 450),
+          builder: (context, t, child) {
+            final shake = widget.shakeCount == 0
+                ? 0.0
+                : math.sin(t * math.pi * 4) * 10 * (1 - t);
+            return Transform.translate(offset: Offset(shake, 0), child: child);
+          },
+          child: AnimatedBuilder(
+            animation: _pulse,
+            builder: (context, child) {
+              final glow = MediaQuery.disableAnimationsOf(context)
+                  ? 0.25
+                  : 0.15 + 0.2 * _pulse.value;
+              return Container(
+                width: 92,
+                height: 92,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [scheme.primary, scheme.tertiary],
+                  ),
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: [
+                    BoxShadow(
+                      color: scheme.primary.withValues(alpha: glow),
+                      blurRadius: 28,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: child,
+              );
+            },
+            child: Icon(
+              widget.unlockedIcon ? Icons.lock_open : Icons.shield,
+              size: 48,
+              color: scheme.onPrimary,
+            ),
+          ),
+        ),
+        const SizedBox(height: 18),
+        // Domino tiles: one flips up per typed character (max 12).
+        SizedBox(
+          height: 26,
+          child: Row(
+            children: [
+              for (var i = 0; i < 12; i++)
+                Padding(
+                  padding: const EdgeInsets.only(right: 5),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutBack,
+                    width: 14,
+                    height: i < tiles ? 24 : 10,
+                    decoration: BoxDecoration(
+                      color: i < tiles
+                          ? scheme.primary
+                          : scheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Recovery key text that always wraps fully — never clipped —
+/// on small screens and large font sizes.
+class RecoveryKeyText extends StatelessWidget {
+  const RecoveryKeyText({super.key, required this.text, this.fontSize = 20});
+
+  final String text;
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) {
+    return SelectableText(
+      text,
+      style: TextStyle(
+        fontSize: fontSize,
+        fontWeight: FontWeight.bold,
+        letterSpacing: 1.2,
+        height: 1.45,
+        fontFamily: 'monospace',
+      ),
+    );
+  }
+}
+
 /// First launch: set master password, show recovery key, biometric opt-in.
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key, required this.state});
@@ -163,7 +308,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 32),
-        Image.asset('assets/icon.png', width: 84, height: 84),
+        LockHeader(typedLength: _password.text.length, shakeCount: 0),
         const SizedBox(height: 16),
         Text('Welcome to ChabiBook',
             style: Theme.of(context).textTheme.headlineMedium),
@@ -209,15 +354,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 style: TextStyle(color: Theme.of(context).colorScheme.error)),
           ),
         const SizedBox(height: 24),
-        FilledButton(
-          onPressed: canContinue ? _create : null,
-          child: _busy
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Text('Create my vault'),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed: canContinue ? _create : null,
+            child: _busy
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('Create my vault', softWrap: true),
+          ),
         ),
         const SizedBox(height: 12),
         const Text(
@@ -247,15 +395,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         Card(
           child: Padding(
             padding: const EdgeInsets.all(20),
-            child: SelectableText(
-              _recoveryKey,
-              style: const TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.bold,
-                letterSpacing: 1.5,
-                fontFamily: 'monospace',
-              ),
-            ),
+            child: RecoveryKeyText(text: _recoveryKey, fontSize: 21),
           ),
         ),
         const SizedBox(height: 12),
@@ -263,10 +403,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           onPressed: () async {
             await NativeBridge.copySensitive(_recoveryKey);
             if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                    content: Text('Copied. It will clear itself soon.')),
-              );
+              AppToast.success(context, 'Copied. It will clear itself soon.');
             }
           },
           icon: const Icon(Icons.copy),
@@ -279,11 +416,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           contentPadding: EdgeInsets.zero,
         ),
         const SizedBox(height: 16),
-        FilledButton(
-          onPressed: _recoverySaved
-              ? () => Navigator.of(context).pop()
-              : null,
-          child: const Text('Open my vault'),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            onPressed:
+                _recoverySaved ? () => Navigator.of(context).pop() : null,
+            child: const Text('Open my vault', softWrap: true),
+          ),
         ),
       ],
     );
@@ -305,6 +444,7 @@ class _UnlockScreenState extends State<UnlockScreen> {
   bool _busy = false;
   String? _error;
   int _failedAttempts = 0;
+  int _shakeCount = 0;
   DateTime? _lockedUntil;
   Timer? _ticker;
 
@@ -357,7 +497,10 @@ class _UnlockScreenState extends State<UnlockScreen> {
         });
       }
       if (mounted) {
-        setState(() => _error = 'Wrong master password. Try again.');
+        setState(() {
+          _error = 'Wrong master password. Try again.';
+          _shakeCount++;
+        });
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -369,14 +512,16 @@ class _UnlockScreenState extends State<UnlockScreen> {
     final result = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Unlock with recovery key'),
-        content: TextField(
-          controller: controller,
-          autocorrect: false,
-          enableSuggestions: false,
-          decoration: const InputDecoration(
-            labelText: 'Recovery key',
-            hintText: 'XXXX-XXXX-XXXX-...',
+        title: const Text('Unlock with recovery key', softWrap: true),
+        content: SingleChildScrollView(
+          child: TextField(
+            controller: controller,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: const InputDecoration(
+              labelText: 'Recovery key',
+              hintText: 'XXXX-XXXX-XXXX-...',
+            ),
           ),
         ),
         actions: [
@@ -415,15 +560,25 @@ class _UnlockScreenState extends State<UnlockScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SizedBox(height: 48),
-              Image.asset('assets/icon.png', width: 84, height: 84),
+              LockHeader(
+                typedLength: _password.text.length,
+                shakeCount: _shakeCount,
+              ),
               const SizedBox(height: 16),
               Text('ChabiBook locked',
+                  softWrap: true,
                   style: Theme.of(context).textTheme.headlineMedium),
+              const SizedBox(height: 8),
+              const Text(
+                'Enter your master password to open your vault.',
+                softWrap: true,
+              ),
               const SizedBox(height: 24),
               PasswordField(
                 controller: _password,
                 label: 'Master password',
                 autofocus: !widget.state.biometricEnabled,
+                onChanged: (_) => setState(() {}),
               ),
               if (_error != null)
                 Padding(
@@ -435,30 +590,44 @@ class _UnlockScreenState extends State<UnlockScreen> {
                   ),
                 ),
               const SizedBox(height: 20),
-              FilledButton(
-                onPressed: (_busy || waiting) ? null : _unlock,
-                child: _busy
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(waiting
-                        ? 'Wait $_waitSeconds seconds'
-                        : 'Unlock'),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: (_busy || waiting) ? null : _unlock,
+                  child: _busy
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(
+                          waiting ? 'Wait $_waitSeconds seconds' : 'Unlock',
+                          softWrap: true,
+                        ),
+                ),
               ),
               if (widget.state.biometricEnabled) ...[
                 const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : _tryBiometric,
-                  icon: const Icon(Icons.fingerprint),
-                  label: const Text('Unlock with fingerprint'),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _busy ? null : _tryBiometric,
+                    icon: const Icon(Icons.fingerprint),
+                    label: const Text('Unlock with fingerprint',
+                        softWrap: true, textAlign: TextAlign.center),
+                  ),
                 ),
               ],
               const SizedBox(height: 12),
-              TextButton(
-                onPressed: _busy ? null : _recoveryUnlock,
-                child: const Text('Forgot master password? Use recovery key'),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: _busy ? null : _recoveryUnlock,
+                  child: const Text(
+                    'Forgot master password? Use recovery key',
+                    softWrap: true,
+                  ),
+                ),
               ),
             ],
           ),

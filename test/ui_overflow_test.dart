@@ -124,7 +124,7 @@ void main() {
   testWidgets('settings: all sections incl. appearance', (tester) async {
     await _pump(tester, SettingsScreen(state: _state(), onMenu: () {}));
     await _scrollToEnd(tester);
-    expect(find.textContaining('Version 1.1.0'), findsOneWidget);
+    expect(find.textContaining('Version 1.1.1'), findsOneWidget);
   });
 
   testWidgets('item detail: long values wrap fully', (tester) async {

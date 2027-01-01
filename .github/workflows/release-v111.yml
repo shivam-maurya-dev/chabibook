@@ -1,0 +1,27 @@
+name: Release v1.1.1
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/release-v111.yml'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: chabibook-apk
+          run-id: 53088604260
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: mv "$(find . -name '*.apk' | head -1)" ChabiBook-v1.1.1.apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create v1.1.1 ChabiBook-v1.1.1.apk --repo "$GITHUB_REPOSITORY" --title "ChabiBook v1.1.1" --latest --notes "New professional teal padlock icon chosen by Shivam. KharchaBook-style UI from v1.1.0. Security core unchanged, still no internet permission. Version 1.1.1+3."

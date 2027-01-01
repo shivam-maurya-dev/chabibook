@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- New professional app icon (teal padlock, chosen by Shivam from 4 options).
+
 ## 1.1.0
 
 - New KharchaBook-style UI: animated hamburger sidebar, liquid-glass

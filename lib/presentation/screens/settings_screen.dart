@@ -616,7 +616,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             leading: Icon(Icons.info_outline),
             title: Text('About ChabiBook', softWrap: true),
             subtitle: Text(
-              'Version 1.1.0. Offline password manager. '
+              'Version 1.1.1. Offline password manager. '
               'No account, no server, no internet permission. '
               'Your vault is encrypted with Argon2id + AES-256-GCM '
               'and never leaves this phone unless you export a backup.',

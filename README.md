@@ -19,6 +19,9 @@ permission.
   design; copy from ChabiBook instead)
 - Encrypted backup export/restore, Chrome CSV import
 - Auto-lock, screenshot blocking, clipboard auto-clear
+- KharchaBook-style UI (v1.1.0): animated sidebar, liquid-glass tab
+  bar, top-right toasts, swipe actions, speed-dial Add, profile
+  name/photo with crop, 6 colour themes and 5 fonts
 
 ## Security design
 
